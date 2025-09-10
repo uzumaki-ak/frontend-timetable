@@ -1,0 +1,345 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User management (integrated with Clerk)
+model User {
+  id        String   @id @default(cuid())
+  clerkId   String   @unique
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // User can own multiple schools
+  schools School[]
+
+  @@map("users")
+}
+
+// School configuration
+model School {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // School owner
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // School configuration
+  hasMultipleBuildings Boolean @default(false)
+  startingTime         String  @default("08:00")
+  endingTime           String   @default("15:00")
+  defaultLessonDuration Int    @default(50) // in minutes
+  defaultBreakDuration  Int?   @default(10) // in minutes
+  periodsPerDay        Int     @default(6)
+
+  // Related entities
+  buildings          Building[]
+  classes            Class[]
+  divisions          Division[]
+  subjects           Subject[]
+  teachers           Teacher[]
+  lessons            Lesson[]
+  timetableRules     TimetableRule[]
+  generatedTimetables GeneratedTimetable[]
+
+  @@map("schools")
+}
+
+// Buildings (if school has multiple buildings)
+model Building {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  rooms   Room[]
+  lessons Lesson[]
+
+  @@map("buildings")
+}
+
+// Rooms within buildings
+model Room {
+  id          String   @id @default(cuid())
+  name        String
+  capacity    Int?
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  buildingId String
+  building   Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  lessons Lesson[]
+
+  @@map("rooms")
+}
+
+// Classes (grade levels like 5A, 6B, etc.)
+model Class {
+  id          String   @id @default(cuid())
+  name        String   // e.g., "5A", "6B", "7A"
+  grade       Int      // e.g., 5, 6, 7, 8, 9, 10, 11, 12
+  section     String   // e.g., "A", "B", "C"
+  startTime   String   @default("08:00")
+  endTime     String   @default("15:00")
+  latestStart String   @default("09:00")
+  minLessons  Int      @default(4)
+  maxLessons  Int      @default(6)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  divisions Division[]
+  lessons   Lesson[]
+
+  @@unique([schoolId, name])
+  @@map("classes")
+}
+
+// Divisions (class sections/groups)
+model Division {
+  id           String   @id @default(cuid())
+  name         String   // e.g., "Whole class", "Group A", "Group B"
+  abbreviation String?  // e.g., "WC", "GA", "GB"
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  classId String
+  class   Class  @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  lessons Lesson[]
+
+  @@unique([classId, name])
+  @@map("divisions")
+}
+
+// Subjects
+model Subject {
+  id          String   @id @default(cuid())
+  name        String   // e.g., "Mathematics", "English", "Science"
+  code        String   // e.g., "MATH", "ENG", "SCI"
+  description String?
+  color       String?  @default("#3B82F6") // Hex color for timetable display
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  lessons Lesson[]
+
+  @@unique([schoolId, code])
+  @@map("subjects")
+}
+
+// Teachers
+model Teacher {
+  id                String   @id @default(cuid())
+  name              String
+  email             String?
+  phone             String?
+  minWorkingDays    Int      @default(1)
+  maxWorkingDays    Int      @default(5)
+  maxHoursPerDay    Int?     @default(6)
+  lessonsGrouped    Boolean  @default(false) // Lessons grouped by shifts
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  lessons              Lesson[]
+  teacherAvailability  TeacherAvailability[]
+  teacherPreferences   TeacherPreference[]
+
+  @@unique([schoolId, email])
+  @@map("teachers")
+}
+
+// Teacher availability (mandatory and preferable periods)
+model TeacherAvailability {
+  id        String                    @id @default(cuid())
+  dayOfWeek Int                       // 0 = Monday, 1 = Tuesday, etc.
+  period    Int                       // Period number (1, 2, 3, etc.)
+  type      TeacherAvailabilityType   // UNAVAILABLE_MANDATORY, UNAVAILABLE_PREFERABLE
+  createdAt DateTime                  @default(now())
+  updatedAt DateTime                  @updatedAt
+
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherId, dayOfWeek, period, type])
+  @@map("teacher_availability")
+}
+
+enum TeacherAvailabilityType {
+  UNAVAILABLE_MANDATORY
+  UNAVAILABLE_PREFERABLE
+}
+
+// Teacher preferences
+model TeacherPreference {
+  id        String   @id @default(cuid())
+  type      String   // e.g., "preferred_building", "preferred_room"
+  value     String   // The preference value
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@map("teacher_preferences")
+}
+
+// Lessons (teacher-subject-class assignments)
+model Lesson {
+  id              String        @id @default(cuid())
+  lessonsPerWeek  Int           @default(1)
+  minDaysPerWeek  Int?          @default(1)
+  maxDaysPerWeek  Int?          @default(5)
+  maxLessonsPerDay Int?         @default(2)
+  importance      LessonImportance @default(DEFAULT)
+  everyTwoWeeks   Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  // Relations
+  teacherId  String
+  teacher    Teacher  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  
+  subjectId  String
+  subject    Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  
+  classId    String
+  class      Class    @relation(fields: [classId], references: [id], onDelete: Cascade)
+  
+  divisionId String
+  division   Division @relation(fields: [divisionId], references: [id], onDelete: Cascade)
+  
+  buildingId String?
+  building   Building? @relation(fields: [buildingId], references: [id])
+  
+  roomId     String?
+  room       Room?     @relation(fields: [roomId], references: [id])
+
+  schoolId   String
+  school     School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  timetableSlots TimetableSlot[]
+
+  @@map("lessons")
+}
+
+enum LessonImportance {
+  DEFAULT
+  IMPORTANT
+  LESS_IMPORTANT
+}
+
+// Timetable generation rules/constraints
+model TimetableRule {
+  id          String              @id @default(cuid())
+  name        String              // e.g., "Commute time", "Minimize working days"
+  description String?
+  importance  TimetableImportance @default(IMPORTANT)
+  isActive    Boolean             @default(true)
+  ruleType    String              // e.g., "COMMUTE_TIME", "MINIMIZE_WORKING_DAYS"
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("timetable_rules")
+}
+
+enum TimetableImportance {
+  IMPORTANT
+  LESS_IMPORTANT
+}
+
+// Generated timetables
+model GeneratedTimetable {
+  id            String   @id @default(cuid())
+  name          String   // e.g., "Timetable from 7/10/24, 8:41 AM"
+  generatedAt   DateTime @default(now())
+  generationTime Int     @default(1) // Time taken to generate in minutes
+  isActive      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  schoolId String
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  // Related entities
+  timetableSlots TimetableSlot[]
+
+  @@map("generated_timetables")
+}
+
+// Individual timetable slots
+model TimetableSlot {
+  id        String   @id @default(cuid())
+  dayOfWeek Int      // 0 = Monday, 1 = Tuesday, etc.
+  period    Int      // Period number (1, 2, 3, etc.)
+  startTime String   // e.g., "08:00"
+  endTime   String   // e.g., "08:50"
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  timetableId String
+  timetable   GeneratedTimetable @relation(fields: [timetableId], references: [id], onDelete: Cascade)
+  
+  lessonId    String
+  lesson      Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([timetableId, dayOfWeek, period, lessonId])
+  @@map("timetable_slots")
+}
+
+// Chat messages for AI assistant
+model ChatMessage {
+  id        String      @id @default(cuid())
+  content   String
+  role      MessageRole
+  userId    String      // Clerk user ID
+  createdAt DateTime    @default(now())
+
+  @@map("chat_messages")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
